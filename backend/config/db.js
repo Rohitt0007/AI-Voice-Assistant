@@ -1,12 +1,22 @@
-import mongoose from "mongoose"
+import mongoose from "mongoose";
 
 const connectDB = async () => {
-  try {
-    await mongoose.connect(process.env.MONGODB_URI)
-    console.log("Database is connencted")
-  } catch (error) {
-    console.log(`Database error ${error}`)
-  }
-}
+  const uri = process.env.MONGODB_URI;
 
-export default connectDB
+  if (!uri || !uri.startsWith("mongodb")) {
+    console.error(
+      "MONGODB_URI missing ya galat hai (mongodb+srv:// se shuru hona chahiye)",
+    );
+    process.exit(1);
+  }
+
+  try {
+    await mongoose.connect(uri, { serverSelectionTimeoutMS: 10000 });
+    console.log("Database is connected");
+  } catch (error) {
+    console.error(`Database error: ${error.message}`);
+    process.exit(1);
+  }
+};
+
+export default connectDB;
