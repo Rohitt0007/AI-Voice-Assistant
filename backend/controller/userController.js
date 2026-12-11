@@ -1,3 +1,4 @@
+import fs from "fs";
 import userModel from "../models/userModel.js";
 import generatoken from "../config/token.js";
 import bcrypt from "bcrypt";
@@ -5,64 +6,68 @@ import uploadOnCloudinary from "../config/cloudnery.js";
 import moment from "moment";
 import geminiResponse from "../config/gemini.js";
 
-export const getUser = async (req, res) => {
-  try {
-    return res.send("hello Rohit");
-  } catch (error) {
-    console.log(error);
+// Netlify (frontend) aur Render (backend) alag domains hain,
+// isliye cookie ko secure + sameSite:none chahiye.
+const cookieOptions = {
+  httpOnly: true,
+  secure: true,
+  sameSite: "none",
+  maxAge: 7 * 24 * 60 * 60 * 1000,
+};
 
-    return res.status(400).json({
-      message: "There is Problem",
-      error: error.message,
-    });
+const removeLocalFile = (path) => {
+  try {
+    if (path && fs.existsSync(path)) fs.unlinkSync(path);
+  } catch (err) {
+    console.log("File cleanup error:", err.message);
   }
+};
+
+export const getUser = async (req, res) => {
+  return res.send("hello Rohit");
 };
 
 export const singUp = async (req, res) => {
   try {
-    const { name, email, password } = req.body;
+    const { name, password } = req.body;
+    const email = req.body.email?.toLowerCase().trim();
 
     if (!name || !email || !password) {
-      return res.status(400).json({
-        message: "fill all inputs",
-      });
+      removeLocalFile(req.file?.path);
+      return res.status(400).json({ message: "fill all inputs" });
+    }
+
+    const exitUser = await userModel.findOne({ email });
+
+    if (exitUser) {
+      removeLocalFile(req.file?.path);
+      return res.status(409).json({ message: "User already exits" });
     }
 
     let profileImage;
-
     if (req.file) {
       profileImage = await uploadOnCloudinary(req.file.path);
+      removeLocalFile(req.file.path);
     }
 
-    const exitUser = await userModel.findOne({ email: email });
-
-    if (exitUser) {
-      return res.status(409).json({
-        message: "User already exits",
-      });
-    }
-
-    let hashPassword = await bcrypt.hash(password, 10);
+    const hashPassword = await bcrypt.hash(password, 10);
 
     const user = await userModel.create({
-      name: name,
-      email: email,
+      name,
+      email,
       password: hashPassword,
-      profileImage: profileImage,
+      profileImage,
     });
 
     let token;
-
     try {
       token = generatoken(user._id);
     } catch (error) {
-      console.log(error);
+      console.log("Token error:", error);
+      return res.status(500).json({ message: "Token generation failed" });
     }
 
-    res.cookie("token", token, {
-      httpOnly: true,
-      maxAge: 7 * 24 * 60 * 60 * 1000,
-    });
+    res.cookie("token", token, cookieOptions);
 
     return res.status(201).json({
       message: "User created succesfully",
@@ -71,9 +76,8 @@ export const singUp = async (req, res) => {
       profileImage: user.profileImage,
     });
   } catch (error) {
-    console.log(error);
-
-    return res.status(400).json({
+    console.log("Signup error:", error);
+    return res.status(500).json({
       message: "Internal server Problem",
       error: error.message,
     });
@@ -82,49 +86,40 @@ export const singUp = async (req, res) => {
 
 export const Login = async (req, res) => {
   try {
-    const { email, password } = req.body;
+    const { password } = req.body;
+    const email = req.body.email?.toLowerCase().trim();
 
     if (!email || !password) {
-      return res.status(400).json({
-        message: "Please fill all inputs",
-      });
+      return res.status(400).json({ message: "Please fill all inputs" });
     }
 
-    const exitUser = await userModel.findOne({ email: email });
+    const exitUser = await userModel.findOne({ email });
 
     if (!exitUser) {
-      return res.status(404).json({
-        message: "Sign in first",
-      });
+      return res.status(404).json({ message: "Sign in first" });
     }
 
     const match = await bcrypt.compare(password, exitUser.password);
 
     if (!match) {
-      return res.status(400).json({
-        message: "Incorrect Password",
-      });
+      return res.status(400).json({ message: "Incorrect Password" });
     }
 
     let token;
-
     try {
       token = generatoken(exitUser._id);
     } catch (error) {
-      console.log(error);
+      console.log("Token error:", error);
+      return res.status(500).json({ message: "Token generation failed" });
     }
 
-    res.cookie("token", token, {
-      httpOnly: true,
-      maxAge: 7 * 24 * 60 * 60 * 1000,
-    });
+    res.cookie("token", token, cookieOptions);
 
     const user = await userModel.findById(exitUser._id).select("-password");
 
     return res.status(200).json(user);
   } catch (error) {
-    console.log(error);
-
+    console.log("Login error:", error);
     return res.status(500).json({
       message: "Internal server Problem",
       error: error.message,
@@ -134,15 +129,16 @@ export const Login = async (req, res) => {
 
 export const Logout = async (req, res) => {
   try {
-    res.clearCookie("token");
-
-    return res.status(200).json({
-      message: "logout succesfully",
+    res.clearCookie("token", {
+      httpOnly: true,
+      secure: true,
+      sameSite: "none",
     });
-  } catch (error) {
-    console.log(error);
 
-    return res.status(400).json({
+    return res.status(200).json({ message: "logout succesfully" });
+  } catch (error) {
+    console.log("Logout error:", error);
+    return res.status(500).json({
       message: "Internal server Problem",
       error: error.message,
     });
@@ -154,13 +150,10 @@ export const askToAssistant = async (req, res) => {
     const { command, assistantName, userName } = req.body;
 
     if (!command) {
-      return res.status(400).json({
-        message: "Command is required",
-      });
+      return res.status(400).json({ message: "Command is required" });
     }
 
     const gemResult = await geminiResponse(command, assistantName, userName);
-
     const type = gemResult.type;
 
     switch (type) {
@@ -216,7 +209,6 @@ export const askToAssistant = async (req, res) => {
   } catch (error) {
     console.log("Assistant Controller Error:", error.message);
 
-    // Gemini overloaded / rate limit
     const status = error.response?.status;
 
     if (status === 503 || status === 429) {
